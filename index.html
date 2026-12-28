@@ -46,6 +46,49 @@ body{margin:0;background:var(--ink);color:var(--frost);font:400 16px/1.5 var(--s
   var RELAY = "https://cdn.jsdelivr.net/gh/iconxx/Quillbridgesystems@main/relay.json";
   var DEFAULT_URL = "https://lacyprien.xyz/";
   var view = document.getElementById("view");
+  var STATE_KEY = "nolune.tab";
+  var frameEl = null;
+  var frameOrigin = null;
+  var preventClose = false;
+
+  function safeIcon(href) {
+    try {
+      var u = new URL(href);
+      return u.protocol === "https:" || u.protocol === "data:" || u.protocol === "http:" ? u.href : null;
+    } catch (e) { return null; }
+  }
+
+  function applyTab(state) {
+    if (!state || typeof state !== "object") return;
+    if (typeof state.title === "string") document.title = state.title.slice(0, 200);
+    var icon = typeof state.icon === "string" ? safeIcon(state.icon) : null;
+    if (icon) {
+      var old = document.querySelectorAll('link[rel~="icon"]');
+      for (var i = 0; i < old.length; i++) old[i].parentNode.removeChild(old[i]);
+      var link = document.createElement("link");
+      link.rel = "icon";
+      link.href = icon;
+      document.head.appendChild(link);
+    }
+    preventClose = Boolean(state.preventClose);
+  }
+
+  try { applyTab(JSON.parse(localStorage.getItem(STATE_KEY) || "null")); } catch (e) {}
+
+  window.addEventListener("message", function (event) {
+    if (!frameEl || event.source !== frameEl.contentWindow || event.origin !== frameOrigin) return;
+    var data = event.data;
+    if (!data || data.type !== "nolune:tab") return;
+    var state = { title: data.title, icon: data.icon, preventClose: data.preventClose };
+    applyTab(state);
+    try { localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch (e) {}
+  });
+
+  window.addEventListener("beforeunload", function (event) {
+    if (!preventClose) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
 
   function screen(note, retry) {
     view.innerHTML = "";
@@ -96,6 +139,8 @@ body{margin:0;background:var(--ink);color:var(--frost);font:400 16px/1.5 var(--s
       frame.classList.add("is-ready");
     });
 
+    frameEl = frame;
+    frameOrigin = new URL(url).origin;
     view.appendChild(frame);
     frame.src = url;
   }

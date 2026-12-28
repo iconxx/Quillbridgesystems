@@ -1,43 +1,15 @@
-/*
- * Nolune loader
- * =============
- * Reads a remote JSON configuration (relay.json) and loads the Nolune
- * application URL defined there into an <iframe> on the current page.
- *
- * Principles:
- *   - No application URLs live in this file. The only address it knows is
- *     where the configuration lives, and that is overridable with a
- *     data-relay attribute on the <script> tag.
- *   - The configuration is DATA. It is fetched and JSON-parsed, never run as
- *     code. This loader never executes a script fetched from a URL.
- *   - Exactly one environment is loaded, chosen deliberately (the config's
- *     "active" field, or a ?env= query parameter). On failure it shows an
- *     error and a Try again button. It never silently switches to another URL.
- *
- * Usage:
- *   <div id="nolune-app"></div>
- *   <script
- *     src="https://cdn.jsdelivr.net/gh/iconxx/Quillbridgesystems@main/loader.js"
- *     data-relay="https://cdn.jsdelivr.net/gh/iconxx/Quillbridgesystems@main/relay.json"
- *     data-mount="nolune-app"></script>
- */
 (function () {
   "use strict";
 
   var script = document.currentScript;
 
   var config = {
-    // Where the configuration lives. The only hardcoded address in this file.
     relayUrl:
       (script && script.dataset.relay) ||
       "https://cdn.jsdelivr.net/gh/iconxx/Quillbridgesystems@main/relay.json",
-    // The element the app is mounted into (created if it does not exist).
     mountId: (script && script.dataset.mount) || "nolune-app",
-    // How long to wait on the configuration request, in milliseconds.
     timeout: 10000
   };
-
-  // --- Minimal styles -------------------------------------------------
   function injectStyles() {
     if (document.getElementById("nolune-loader-styles")) return;
     var style = document.createElement("style");
@@ -55,8 +27,6 @@
     ].join("");
     document.head.appendChild(style);
   }
-
-  // --- Mount point ----------------------------------------------------
   function mount() {
     var el = document.getElementById(config.mountId);
     if (!el) {
@@ -66,8 +36,6 @@
     }
     return el;
   }
-
-  // --- UI states ------------------------------------------------------
   function showMessage(target, title, detail) {
     target.innerHTML = "";
     var box = document.createElement("div");
@@ -87,7 +55,6 @@
     target.appendChild(box);
     return box;
   }
-
   function showError(target, detail, retry) {
     var box = showMessage(target, "Nolune couldn\u2019t load", detail);
     var button = document.createElement("button");
@@ -97,8 +64,6 @@
     button.addEventListener("click", retry);
     box.appendChild(button);
   }
-
-  // --- Configuration --------------------------------------------------
   function fetchConfig() {
     var controller = new AbortController();
     var timer = setTimeout(function () {
@@ -120,7 +85,6 @@
         throw error;
       });
   }
-
   function pickEnvironment(data) {
     if (!data || typeof data !== "object" || typeof data.environments !== "object") {
       throw new Error("Configuration is missing an \"environments\" section.");
@@ -131,7 +95,6 @@
     if (!env) throw new Error("Environment \"" + name + "\" is not defined in the configuration.");
     return env;
   }
-
   function validateUrl(value) {
     if (typeof value !== "string" || !value) throw new Error("The selected environment has no URL.");
     var url;
@@ -146,8 +109,6 @@
     }
     return url.href;
   }
-
-  // --- Load the application -------------------------------------------
   function loadApp(target, env) {
     var url = validateUrl(env.url);
     var status = showMessage(target, env.name || "Nolune", "Loading\u2026");
@@ -176,8 +137,6 @@
     target.appendChild(frame);
     frame.src = url;
   }
-
-  // --- Entry point ----------------------------------------------------
   function start() {
     injectStyles();
     var target = mount();

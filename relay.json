@@ -2,14 +2,10 @@
   "active": "production",
   "environments": {
     "production": {
-      "name": "Nolune",
-      "description": "Live Nolune application.",
       "url": "https://lacyprien.xyz/"
     },
     "staging": {
-      "name": "Nolune (staging)",
-      "description": "Pre-release Nolune build for testing. Change this URL to your staging host.",
-      "url": "https://lacyprien.xyz/"
+      "url": "https://staging.lacyprien.xyz/"
     }
   }
 }

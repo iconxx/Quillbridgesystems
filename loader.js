@@ -1,158 +1,232 @@
 (function () {
   "use strict";
 
-  var script = document.currentScript;
+  var RELAYS = [
+    "./relay.json",
+    "https://cdn.jsdelivr.net/gh/iconxx/Quillbridgesystems@main/relay.json",
+    "https://raw.githubusercontent.com/iconxx/Quillbridgesystems/main/relay.json"
+  ];
 
-  var config = {
-    relayUrl:
-      (script && script.dataset.relay) ||
-      "https://cdn.jsdelivr.net/gh/iconxx/Quillbridgesystems@main/relay.json",
-    mountId: (script && script.dataset.mount) || "nolune-app",
-    timeout: 10000
-  };
-  function injectStyles() {
-    if (document.getElementById("nolune-loader-styles")) return;
-    var style = document.createElement("style");
-    style.id = "nolune-loader-styles";
-    style.textContent = [
-      "#" + config.mountId + "{position:relative;width:100%;height:100%;min-height:360px;}",
-      ".nolune-app-frame{position:absolute;inset:0;width:100%;height:100%;border:0;}",
-      ".nolune-loader-message{position:absolute;inset:0;display:flex;flex-direction:column;",
-      "align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;",
-      "font-family:system-ui,-apple-system,'Segoe UI',sans-serif;}",
-      ".nolune-loader-title{margin:0;font-size:1.25rem;font-weight:600;}",
-      ".nolune-loader-detail{margin:0;opacity:.7;max-width:40ch;}",
-      ".nolune-loader-retry{min-height:44px;padding:0 20px;border:0;border-radius:999px;",
-      "font:inherit;font-weight:600;cursor:pointer;}"
-    ].join("");
-    document.head.appendChild(style);
+  var FALLBACK_URL = "https://lacyprien.xyz/";
+  var CONFIG_TIMEOUT = 6000;
+  var SLOW_AFTER = 10000;
+  var GIVE_UP_AFTER = 30000;
+  var STATE_KEY = "nolune.tab";
+
+  var view = document.getElementById("view");
+  var frame = null;
+  var frameOrigin = null;
+  var holdUnload = false;
+
+  function screen(note, actions) {
+    view.setAttribute("aria-busy", "true");
+    view.textContent = "";
+
+    var wrap = document.createElement("div");
+    wrap.className = "screen";
+    wrap.setAttribute("role", "status");
+    wrap.setAttribute("aria-live", "polite");
+
+    var mark = document.createElement("div");
+    mark.className = "mark";
+    var eclipse = document.createElement("span");
+    eclipse.className = "eclipse";
+    eclipse.setAttribute("aria-hidden", "true");
+    mark.appendChild(eclipse);
+    mark.appendChild(document.createTextNode("Nolune"));
+
+    var p = document.createElement("p");
+    p.className = "note";
+    p.textContent = note;
+
+    wrap.appendChild(mark);
+    wrap.appendChild(p);
+    (actions || []).forEach(function (node) { wrap.appendChild(node); });
+
+    view.appendChild(wrap);
+    return p;
   }
-  function mount() {
-    var el = document.getElementById(config.mountId);
-    if (!el) {
-      el = document.createElement("div");
-      el.id = config.mountId;
-      document.body.appendChild(el);
+
+  function actionButton(label, onClick) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "retry";
+    b.textContent = label;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function actionLink(label, href) {
+    var a = document.createElement("a");
+    a.className = "retry";
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = label;
+    return a;
+  }
+
+  function fail(message, url) {
+    var actions = [];
+    if (url) actions.push(actionLink("Open in a new tab", url));
+    actions.push(actionButton("Try again", start));
+    screen(message, actions);
+    view.removeAttribute("aria-busy");
+  }
+
+  function validate(raw) {
+    var u;
+    try { u = new URL(raw); } catch (e) { return null; }
+    var local = u.hostname === "localhost" ||
+                u.hostname === "127.0.0.1" ||
+                u.hostname === "[::1]";
+    if (u.protocol === "https:") return u.href;
+    if (u.protocol === "http:" && local) return u.href;
+    return null;
+  }
+
+  function safeIcon(raw) {
+    var u;
+    try { u = new URL(raw); } catch (e) { return null; }
+    if (u.protocol === "https:" || u.protocol === "http:") return u.href;
+    if (u.protocol === "data:" && /^data:image\//i.test(raw)) return raw;
+    return null;
+  }
+
+  function applyTab(state) {
+    if (!state || typeof state !== "object") return;
+
+    if (typeof state.title === "string" && state.title.trim()) {
+      document.title = state.title.trim().slice(0, 120);
     }
-    return el;
-  }
-  function showMessage(target, title, detail) {
-    target.innerHTML = "";
-    var box = document.createElement("div");
-    box.className = "nolune-loader-message";
-    box.setAttribute("role", "status");
 
-    var heading = document.createElement("p");
-    heading.className = "nolune-loader-title";
-    heading.textContent = title;
-    box.appendChild(heading);
+    var icon = typeof state.icon === "string" ? safeIcon(state.icon) : null;
+    if (icon) {
+      var old = document.querySelectorAll('link[rel~="icon"]');
+      for (var i = 0; i < old.length; i++) old[i].remove();
+      var link = document.createElement("link");
+      link.rel = "icon";
+      link.href = icon;
+      document.head.appendChild(link);
+    }
 
-    var note = document.createElement("p");
-    note.className = "nolune-loader-detail";
-    note.textContent = detail || "";
-    box.appendChild(note);
+    holdUnload = state.preventClose === true;
+  }
 
-    target.appendChild(box);
-    return box;
-  }
-  function showError(target, detail, retry) {
-    var box = showMessage(target, "Nolune couldn\u2019t load", detail);
-    var button = document.createElement("button");
-    button.type = "button";
-    button.className = "nolune-loader-retry";
-    button.textContent = "Try again";
-    button.addEventListener("click", retry);
-    box.appendChild(button);
-  }
+  try {
+    applyTab(JSON.parse(localStorage.getItem(STATE_KEY) || "null"));
+  } catch (e) {}
+
+  window.addEventListener("message", function (event) {
+    if (!frame || event.source !== frame.contentWindow) return;
+    if (event.origin !== frameOrigin) return;
+
+    var data = event.data;
+    if (!data || data.type !== "nolune:tab") return;
+
+    var state = {
+      title: data.title,
+      icon: data.icon,
+      preventClose: data.preventClose
+    };
+    applyTab(state);
+    try { localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch (e) {}
+  });
+
+  window.addEventListener("beforeunload", function (event) {
+    if (!holdUnload) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
+
   function fetchConfig() {
-    var controller = new AbortController();
-    var timer = setTimeout(function () {
-      controller.abort();
-    }, config.timeout);
+    var i = 0;
 
-    return fetch(config.relayUrl, { signal: controller.signal, cache: "no-store" })
-      .then(function (response) {
-        clearTimeout(timer);
-        if (!response.ok) {
-          throw new Error("Configuration request failed (" + response.status + ").");
-        }
-        return response.json();
-      })
-      .catch(function (error) {
-        clearTimeout(timer);
-        if (error.name === "AbortError") throw new Error("Configuration request timed out.");
-        if (error instanceof SyntaxError) throw new Error("Configuration is not valid JSON.");
-        throw error;
-      });
-  }
-  function pickEnvironment(data) {
-    if (!data || typeof data !== "object" || typeof data.environments !== "object") {
-      throw new Error("Configuration is missing an \"environments\" section.");
+    function attempt() {
+      if (i >= RELAYS.length) return Promise.resolve(null);
+      var url = RELAYS[i++];
+      var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, CONFIG_TIMEOUT);
+
+      return fetch(url, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .catch(function () { return null; })
+        .then(function (cfg) {
+          clearTimeout(timer);
+          if (cfg && typeof cfg === "object") return cfg;
+          return attempt();
+        });
     }
-    var requested = new URLSearchParams(window.location.search).get("env");
-    var name = requested || data.active || "production";
-    var env = data.environments[name];
-    if (!env) throw new Error("Environment \"" + name + "\" is not defined in the configuration.");
-    return env;
+
+    return attempt();
   }
-  function validateUrl(value) {
-    if (typeof value !== "string" || !value) throw new Error("The selected environment has no URL.");
-    var url;
-    try {
-      url = new URL(value);
-    } catch (e) {
-      throw new Error("The configured URL is not valid.");
-    }
-    var local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
-      throw new Error("The configured URL must use https.");
-    }
-    return url.href;
-  }
-  function loadApp(target, env) {
-    var url = validateUrl(env.url);
-    var status = showMessage(target, env.name || "Nolune", "Loading\u2026");
 
-    var frame = document.createElement("iframe");
-    frame.className = "nolune-app-frame";
-    frame.title = env.name || "Nolune";
-    frame.allow = "fullscreen; autoplay; gamepad; clipboard-read; clipboard-write";
-    frame.setAttribute("referrerpolicy", "no-referrer");
-    frame.style.visibility = "hidden";
+  function pickUrl(cfg) {
+    var envs = cfg && cfg.environments;
+    if (!envs || typeof envs !== "object") return FALLBACK_URL;
 
-    var settled = false;
-    var slow = setTimeout(function () {
-      if (settled) return;
-      var detail = status.querySelector(".nolune-loader-detail");
-      if (detail) detail.textContent = "Still loading\u2026 if nothing appears, the service may be unavailable.";
-    }, config.timeout);
+    var wanted = new URLSearchParams(location.search).get("env");
+    var order = [];
 
-    frame.addEventListener("load", function () {
-      settled = true;
-      clearTimeout(slow);
-      if (status.parentNode) status.parentNode.removeChild(status);
-      frame.style.visibility = "visible";
+    if (wanted && Object.prototype.hasOwnProperty.call(envs, wanted)) order.push(wanted);
+    if (typeof cfg.active === "string" && order.indexOf(cfg.active) === -1) order.push(cfg.active);
+    if (order.indexOf("production") === -1) order.push("production");
+    Object.keys(envs).forEach(function (k) {
+      if (order.indexOf(k) === -1) order.push(k);
     });
 
-    target.appendChild(frame);
-    frame.src = url;
-  }
-  function start() {
-    injectStyles();
-    var target = mount();
-    showMessage(target, "Nolune", "Loading\u2026");
-    fetchConfig()
-      .then(function (data) {
-        loadApp(target, pickEnvironment(data));
-      })
-      .catch(function (error) {
-        showError(target, error.message, start);
-      });
+    for (var i = 0; i < order.length; i++) {
+      var entry = envs[order[i]];
+      var url = entry && typeof entry === "object" ? validate(entry.url) : null;
+      if (url) {
+        document.documentElement.setAttribute("data-env", order[i]);
+        return url;
+      }
+    }
+
+    return FALLBACK_URL;
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start);
-  } else {
-    start();
+  function load(url) {
+    var note = screen("Opening…");
+
+    var el = document.createElement("iframe");
+    el.className = "frame";
+    el.title = "Nolune";
+    el.allow = "fullscreen; autoplay; gamepad; clipboard-read; clipboard-write";
+    el.setAttribute("referrerpolicy", "no-referrer");
+
+    var done = false;
+    var slow = setTimeout(function () {
+      if (done) return;
+      note.textContent = "Still loading. If nothing appears, the service may be down.";
+    }, SLOW_AFTER);
+    var stuck = setTimeout(function () {
+      if (done) return;
+      clearTimeout(slow);
+      fail("Nolune didn't load.", url);
+    }, GIVE_UP_AFTER);
+
+    el.addEventListener("load", function () {
+      done = true;
+      clearTimeout(slow);
+      clearTimeout(stuck);
+      el.classList.add("is-ready");
+      view.removeAttribute("aria-busy");
+    });
+
+    frame = el;
+    frameOrigin = new URL(url).origin;
+    view.appendChild(el);
+    el.src = url;
   }
+
+  function start() {
+    frame = null;
+    frameOrigin = null;
+    screen("Opening…");
+    fetchConfig().then(function (cfg) { load(pickUrl(cfg)); });
+  }
+
+  start();
 })();
